@@ -16,7 +16,7 @@ test("the home page loads and every game mode renders", async ({ page }) => {
     ["s1", ".stack", 10],
     ["s2", ".stack", 10],
     ["s4", ".stack", 10],
-    ["m", ".tile", 72],
+    ["m", ".tile", 144],
     ["d1", ".cell", 81],
     ["d2", ".cell", 81],
     ["d3", ".cell", 81],
@@ -173,29 +173,76 @@ test("Mahjong opens on a layered board with a playable matching pair", async ({
 }) => {
   await page.goto("/");
   await page.locator("#mode").selectOption("m");
-  await expect(page.locator(".mahjong-board .tile")).toHaveCount(72);
-  await expect(page.locator('[data-tile="18"]')).toBeDisabled();
-  await expect(page.locator('[data-tile="64"]')).toBeEnabled();
+  await expect(page.locator(".mahjong-board .tile")).toHaveCount(144);
+  const faces = () =>
+    page
+      .locator(".tile")
+      .evaluateAll((tiles) =>
+        tiles.map((tile) => tile.getAttribute("aria-label")),
+      );
+  const firstDeal = await faces();
+  const inventory = Map.groupBy(firstDeal, (name) => name);
+  expect(inventory.size).toBe(42);
+  expect(
+    [...inventory.values()].filter((copies) => copies.length === 4),
+  ).toHaveLength(34);
+  expect(
+    [...inventory.values()].filter((copies) => copies.length === 1),
+  ).toHaveLength(8);
+  await page.getByRole("button", { name: "New game" }).click();
+  expect(await faces()).not.toEqual(firstDeal);
+  await expect(page.locator('[data-tile="34"]')).toBeDisabled();
+  await expect(page.locator('[data-tile="140"]')).toBeEnabled();
 
   await page.getByRole("button", { name: "Hint" }).click();
-  const suggested = await page
-    .locator(".tile.hinted")
-    .evaluateAll((tiles) =>
-      tiles.map((tile) => ({
-        index: tile.dataset.tile,
-        face: tile.textContent,
-      })),
-    );
+  const suggested = await page.locator(".tile.hinted").evaluateAll((tiles) =>
+    tiles.map((tile) => ({
+      index: tile.dataset.tile,
+      face: tile.getAttribute("aria-label"),
+      suit: tile.dataset.suit,
+    })),
+  );
   expect(suggested).toHaveLength(2);
-  expect(suggested[0].face).toBe(suggested[1].face);
+  expect(suggested[0].suit).toBe(suggested[1].suit);
+  if (!["flowers", "seasons"].includes(suggested[0].suit)) {
+    expect(suggested[0].face).toBe(suggested[1].face);
+  }
 
   for (const { index } of suggested) {
     await page.locator(`[data-tile="${index}"]`).click();
   }
-  await expect(page.locator(".tile")).toHaveCount(70);
+  await expect(page.locator(".tile")).toHaveCount(142);
   await expect(page.locator("#status")).toHaveText("Moves: 1");
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(page.locator(".tile")).toHaveCount(72);
+  await expect(page.locator(".tile")).toHaveCount(144);
   await expect(page.locator("#status")).toHaveText("Moves: 0");
+});
+
+test("Mahjong matches different flowers with each other and different seasons with each other", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const tiles = Array(144).fill(null);
+    tiles[0] = 34;
+    tiles[9] = 35;
+    tiles[10] = 38;
+    tiles[19] = 39;
+    const g = { mode: "m", moves: 0, mahjongVersion: 2, tiles };
+    localStorage.setItem("afterdark-mode", "m");
+    localStorage.setItem(
+      "afterdark-m",
+      JSON.stringify({ g, history: [], initial: g }),
+    );
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Plum" }).click();
+  await page.getByRole("button", { name: "Spring" }).click();
+  await expect(page.locator(".tile")).toHaveCount(4);
+
+  await page.getByRole("button", { name: "Summer" }).click();
+  await expect(page.locator(".tile")).toHaveCount(2);
+  await page.getByRole("button", { name: "Plum" }).click();
+  await page.getByRole("button", { name: "Orchid" }).click();
+  await expect(page.locator("#status")).toHaveText("You win!");
 });
