@@ -121,7 +121,10 @@ test.describe("iPad-sized touch controls", () => {
     await expect(page.locator("#status")).toHaveText("Moves: 1");
     await expect(page.locator(".drag-preview")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Undo" }).tap();
+    // Reload the starting fixture before exercising the independent tap path.
+    await client.detach();
+    await page.reload();
+    await expect(page.locator("#status")).toHaveText("Moves: 0");
     await first.tap({ position: { x: start.width / 2, y: 10 } });
     await columns.nth(1).locator(".card").tap();
     await expect(page.locator("#status")).toHaveText("Moves: 1");
