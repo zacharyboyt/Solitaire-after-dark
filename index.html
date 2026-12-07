@@ -233,45 +233,97 @@
       }
       .mahjong-board {
         position: relative;
-        width: min(100%, 680px);
-        margin: 12px auto;
-        aspect-ratio: 8.4 / 7.6;
+        width: min(100%, 780px);
+        margin: 14px auto;
+        aspect-ratio: 10.45 / 9.8;
         isolation: isolate;
       }
-      .mahjong-board.legacy {
-        aspect-ratio: 12 / 7.5;
-      }
       .tile {
+        --ink: #e0d1aa;
         position: absolute;
         display: grid;
         place-items: center;
-        padding: 0;
-        background: #dfd5ba;
-        color: #283235;
-        border: 1px solid #a69c80;
-        border-radius: 5px;
+        gap: 1px;
+        align-content: center;
+        padding: 2px;
+        background: linear-gradient(150deg, #303943, #212730);
+        color: var(--ink);
+        border: 1px solid #566270;
+        border-radius: clamp(3px, 0.7vw, 7px);
         box-shadow:
-          0 3px 0 #81765e,
-          1px 5px 5px #0008;
-        font-size: clamp(15px, 4vw, 33px);
+          0 3px 0 #11161d,
+          1px 5px 5px #000a;
+        font-size: clamp(12px, 3vw, 29px);
+        line-height: 1;
         font-weight: 700;
         user-select: none;
       }
+      .tile[data-suit="dots"] {
+        --ink: #a7cdf3;
+      }
+      .tile[data-suit="bamboo"] {
+        --ink: #a0d6b0;
+      }
+      .tile[data-suit="characters"] {
+        --ink: #f1aaa0;
+      }
+      .tile[data-suit="flowers"] {
+        --ink: #d5b1e9;
+      }
+      .tile[data-suit="seasons"] {
+        --ink: #f3cb83;
+      }
+      .tile[data-dragon="red"] {
+        --ink: #ffaaa2;
+      }
+      .tile[data-dragon="green"] {
+        --ink: #9fdbab;
+      }
+      .tile[data-dragon="white"] {
+        --ink: #cbdbed;
+      }
       .tile:not(:disabled):hover {
-        background: #efe3c5;
+        background: #3d4b59;
       }
       .tile.blocked {
-        background: #b6ad96;
-        color: #514f44;
+        background: linear-gradient(150deg, #252d36, #1b2128);
+        border-color: #39434d;
         cursor: default;
       }
+      .tile.blocked > span {
+        opacity: 0.74;
+      }
       .tile.chosen {
-        outline: 3px solid #e4b95e;
-        outline-offset: -3px;
+        background: #414037;
+        outline: 2px solid #f3cc83;
+        outline-offset: -2px;
       }
       .tile.hinted {
-        outline: 3px solid #437f78;
-        outline-offset: -3px;
+        outline: 2px solid #8fe2d1;
+        outline-offset: -2px;
+      }
+      .tile-rank {
+        font-size: 0.42em;
+        font-family: system-ui, sans-serif;
+        letter-spacing: 0.06em;
+      }
+      .tile-pips {
+        display: flex;
+        width: 70%;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 2px;
+      }
+      .tile-pip {
+        width: 24%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .tile[data-suit="bamboo"] .tile-pip {
+        border-radius: 1px;
+        height: 0.24em;
+        transform: rotate(-20deg);
       }
 
       /* Game status and instructions */
@@ -437,7 +489,7 @@
           g.waste = [];
           g.f = [[], [], [], []];
         } else if (mode === "m") {
-          g.layered = true;
+          g.mahjongVersion = 2;
           g.tiles = newMahjongTiles();
         } else {
           let p = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]),
@@ -469,7 +521,7 @@
           let x = JSON.parse(
             localStorage.getItem("afterdark-" + $("mode").value),
           );
-          if (x && !(x.g.mode === "m" && !x.g.layered && x.g.moves === 0)) {
+          if (x && (x.g.mode !== "m" || x.g.mahjongVersion === 2)) {
             ({ g, history, initial } = x);
             sel = null;
             render();
@@ -861,11 +913,13 @@
         return button;
       }
 
-      // An original three-level board with a mirrored footprint.
+      // Original 144-tile layout, with progressively stepped terraces.
       const mahjongLayout = [
-        [0, 0, 8, 6],
-        [2, 1, 4, 4],
-        [2, 2, 4, 2],
+        [0, 0, 10, 8],
+        [2, 1, 6, 6],
+        [3, 2, 4, 4],
+        [3, 3, 4, 2],
+        [4, 3, 2, 2],
       ].flatMap(([left, top, width, height], level) =>
         Array.from({ length: width * height }, (_, i) => ({
           x: left + (i % width),
@@ -873,116 +927,184 @@
           level,
         })),
       );
+
+      const numberedTiles = ["dots", "bamboo", "characters"].flatMap((suit) =>
+        Array.from({ length: 9 }, (_, i) => ({
+          suit,
+          rank: i + 1,
+          name: i + 1 + " " + suit,
+          glyph: "一二三四五六七八九"[i],
+        })),
+      );
+      const namedTiles = (suit, names, glyphs, markers) =>
+        names.map((name, i) => ({
+          suit,
+          name,
+          glyph: glyphs[i],
+          marker: markers[i],
+        }));
       const mahjongFaces = [
-        "一",
-        "二",
-        "三",
-        "四",
-        "五",
-        "六",
-        "七",
-        "八",
-        "九",
-        "東",
-        "南",
-        "西",
-        "北",
-        "中",
-        "發",
-        "白",
-        "竹",
-        "筒",
+        ...numberedTiles,
+        ...namedTiles(
+          "winds",
+          ["East wind", "South wind", "West wind", "North wind"],
+          "東南西北",
+          ["E", "S", "W", "N"],
+        ),
+        ...namedTiles(
+          "dragons",
+          ["Red dragon", "Green dragon", "White dragon"],
+          "中發▣",
+          ["Red", "Green", "White"],
+        ),
+        ...namedTiles(
+          "flowers",
+          ["Plum", "Orchid", "Chrysanthemum", "Bamboo flower"],
+          "梅蘭菊竹",
+          ["1", "2", "3", "4"],
+        ),
+        ...namedTiles(
+          "seasons",
+          ["Spring", "Summer", "Autumn", "Winter"],
+          "春夏秋冬",
+          ["1", "2", "3", "4"],
+        ),
       ];
+      const standardFaceCount = 34;
 
-      function free(tiles, index, layered) {
+      // Precompute which spots can block each tile, including all higher layers.
+      const mahjongBlockers = mahjongLayout.map(({ x, y, level }) => {
+        const blockers = { above: [], left: -1, right: -1 };
+        mahjongLayout.forEach((other, i) => {
+          if (other.y !== y) return;
+          if (other.x === x && other.level > level) blockers.above.push(i);
+          if (other.level !== level) return;
+          if (other.x === x - 1) blockers.left = i;
+          if (other.x === x + 1) blockers.right = i;
+        });
+        return blockers;
+      });
+
+      function free(tiles, index) {
         if (tiles[index] === null) return false;
-        if (!layered) {
-          return (
-            index % 12 === 0 ||
-            index % 12 === 11 ||
-            tiles[index - 1] === null ||
-            tiles[index + 1] === null
-          );
-        }
+        const { above, left, right } = mahjongBlockers[index];
+        return (
+          above.every((i) => tiles[i] === null) &&
+          (left === -1 ||
+            tiles[left] === null ||
+            right === -1 ||
+            tiles[right] === null)
+        );
+      }
 
-        const { x, y, level } = mahjongLayout[index];
-        let left = false;
-        let right = false;
-        for (const [i, other] of mahjongLayout.entries()) {
-          if (tiles[i] === null || other.y !== y) continue;
-          if (other.x === x && other.level > level) return false;
-          if (other.level === level) {
-            if (other.x === x - 1) left = true;
-            if (other.x === x + 1) right = true;
-          }
-        }
-        return !left || !right;
+      function matchGroup(face) {
+        return face < standardFaceCount ? face : mahjongFaces[face].suit;
       }
 
       function newMahjongTiles() {
-        const tiles = Array(mahjongLayout.length).fill(null);
-        const remaining = tiles.map(() => true);
-        const pairs = shuffle(
-          Array.from(
-            { length: tiles.length / 2 },
-            (_, i) => i % mahjongFaces.length,
-          ),
-        );
-        // Assign each pair in a legal removal order so every deal has a solution.
-        for (const face of pairs) {
-          const open = shuffle(
-            mahjongLayout.flatMap((tile, i) =>
-              tile.x < 4 && free(remaining, i, true) ? [i] : [],
-            ),
-          );
-          const first = open[0];
-          const { x, y, level } = mahjongLayout[first];
-          const second = mahjongLayout.findIndex(
-            (tile) => tile.x === 7 - x && tile.y === y && tile.level === level,
-          );
-          tiles[first] = tiles[second] = face;
-          remaining[first] = remaining[second] = null;
+        const pairs = Array.from({ length: standardFaceCount }, (_, face) => [
+          [face, face],
+          [face, face],
+        ]).flat();
+        for (const first of [standardFaceCount, standardFaceCount + 4]) {
+          const bonus = shuffle([first, first + 1, first + 2, first + 3]);
+          pairs.push(bonus.slice(0, 2), bonus.slice(2));
         }
-        return tiles;
+
+        // Shuffle both the faces and their legal removal positions. Retry if
+        // random removals leave one tile exposed. A top-down pass always
+        // works because each layer contains an even number of tiles.
+        const randomizedPairs = shuffle(pairs);
+        for (let attempt = 0; ; attempt++) {
+          const topDown = attempt === 12;
+          const tiles = Array(mahjongLayout.length).fill(-1);
+          const remaining = tiles.slice();
+          let placed = 0;
+          for (const [first, second] of randomizedPairs) {
+            const open = mahjongLayout.flatMap((tile, i) =>
+              free(remaining, i) ? [i] : [],
+            );
+            const highest = topDown ? mahjongLayout[open.at(-1)].level : null;
+            const candidates = topDown
+              ? open.filter((i) => mahjongLayout[i].level === highest)
+              : open;
+            if (candidates.length < 2) break;
+
+            const [a, b] = shuffle(candidates);
+            tiles[a] = first;
+            tiles[b] = second;
+            remaining[a] = remaining[b] = null;
+            placed++;
+          }
+          if (placed === randomizedPairs.length) return tiles;
+        }
       }
 
       function mahjongPair() {
         const open = new Map();
         for (const [i, face] of g.tiles.entries()) {
-          if (!free(g.tiles, i, g.layered)) continue;
-          if (open.has(face)) return [open.get(face), i];
-          open.set(face, i);
+          if (!free(g.tiles, i)) continue;
+
+          const group = matchGroup(face);
+          if (open.has(group)) return [open.get(group), i];
+          open.set(group, i);
         }
         return null;
       }
 
+      function paintMahjongFace(tile, face) {
+        const { suit, rank, name, glyph, marker } = mahjongFaces[face];
+        tile.dataset.suit = suit;
+        tile.setAttribute("aria-label", name);
+        if (suit === "dragons") tile.dataset.dragon = marker.toLowerCase();
+
+        const mark = document.createElement("span");
+        mark.setAttribute("aria-hidden", "true");
+        if (suit === "dots" || suit === "bamboo") {
+          mark.className = "tile-pips";
+          for (let i = 0; i < rank; i++) {
+            const pip = document.createElement("i");
+            pip.className = "tile-pip";
+            mark.append(pip);
+          }
+        } else {
+          mark.textContent = glyph;
+        }
+        tile.append(mark);
+
+        const label = document.createElement("span");
+        label.className = "tile-rank";
+        label.setAttribute("aria-hidden", "true");
+        label.textContent = suit === "characters" ? "萬" : (marker ?? rank);
+        tile.append(label);
+      }
+
       function renderMahjong() {
         const board = document.createElement("div");
-        board.className = g.layered ? "mahjong-board" : "mahjong-board legacy";
+        board.className = "mahjong-board";
         g.tiles.forEach((face, i) => {
           if (face === null) return;
-          const open = free(g.tiles, i, g.layered);
-          const { x, y, level } = g.layered
-            ? mahjongLayout[i]
-            : { x: i % 12, y: Math.floor(i / 12), level: 0 };
-          const width = g.layered ? 8.4 : 12;
-          const height = g.layered ? 6.4 : 6;
+          const { x, y, level } = mahjongLayout[i];
           const tile = document.createElement("button");
           tile.className = "tile";
-          tile.classList.toggle("blocked", !open);
+          tile.disabled = !free(g.tiles, i);
+          tile.classList.toggle("blocked", tile.disabled);
           tile.classList.toggle("chosen", sel === i);
           tile.classList.toggle("hinted", hintedTiles.includes(i));
           tile.dataset.tile = i;
-          tile.disabled = !open;
-          tile.textContent = mahjongFaces[face];
-          tile.style.left = ((x + level * 0.1) * 100) / width + "%";
-          tile.style.top = ((y + (2 - level) * 0.11) * 100) / height + "%";
-          tile.style.width = 97 / width + "%";
-          tile.style.height = 96 / height + "%";
+          paintMahjongFace(tile, face);
+          tile.style.left = ((x + level * 0.08) * 100) / 10.45 + "%";
+          tile.style.top = ((y + (4 - level) * 0.08) * 100) / 8.45 + "%";
+          tile.style.width = 97 / 10.45 + "%";
+          tile.style.height = 96 / 8.45 + "%";
           tile.style.zIndex = 1 + level;
           tile.onclick = () => {
             hintedTiles = [];
-            if (sel !== null && sel !== i && g.tiles[sel] === face) {
+            if (
+              sel !== null &&
+              sel !== i &&
+              matchGroup(g.tiles[sel]) === matchGroup(face)
+            ) {
               const previous = sel;
               commit();
               g.tiles[previous] = g.tiles[i] = null;
@@ -1009,7 +1131,7 @@
         const instructions = {
           k: "Drag or tap a face-up card or alternating-color descending run to move it. Build foundations from Ace to King by suit. Only kings can fill empty columns.",
           s: "Drag or tap a same-suit descending run to move it. Fill empty columns before dealing a new row from the stock.",
-          m: "Match two identical tiles. A tile is open when nothing covers it and at least one horizontal edge is free. Clear the board to win.",
+          m: "Match identical open tiles. Any two flowers match, and any two seasons match. A tile is open when nothing covers it and at least one horizontal edge is clear. Remove all 144 tiles to win.",
           d: "Fill every row, column and 3 × 3 box with digits 1–9.",
         };
         $("instructions-text").textContent = instructions[mode];
