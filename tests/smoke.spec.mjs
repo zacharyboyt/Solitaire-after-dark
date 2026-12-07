@@ -191,8 +191,8 @@ test("Mahjong opens on a layered board with a playable matching pair", async ({
   ).toHaveLength(8);
   await page.getByRole("button", { name: "New game" }).click();
   expect(await faces()).not.toEqual(firstDeal);
-  await expect(page.locator('[data-tile="34"]')).toBeDisabled();
-  await expect(page.locator('[data-tile="140"]')).toBeEnabled();
+  await expect(page.locator('[data-tile="139"]')).toBeDisabled();
+  await expect(page.locator('[data-tile="143"]')).toBeEnabled();
 
   await page.getByRole("button", { name: "Hint" }).click();
   const suggested = await page.locator(".tile.hinted").evaluateAll((tiles) =>
@@ -255,8 +255,10 @@ test("Mahjong layout menu keeps a separate game for each arrangement", async ({
   await expect(layout).toBeHidden();
 
   await page.locator("#mode").selectOption("m");
-  await expect(layout).toHaveValue("pyramid");
+  await expect(layout).toHaveValue("turtle");
   const board = page.locator(".mahjong-board");
+  await expect(board).toHaveAttribute("data-layout", "turtle");
+  await layout.selectOption("pyramid");
   await expect(board).toHaveAttribute("data-layout", "pyramid");
   await page.getByRole("button", { name: "Hint" }).click();
   const pair = await page
@@ -286,4 +288,46 @@ test("Mahjong layout menu keeps a separate game for each arrangement", async ({
   await expect(board.locator(".tile")).toHaveCount(142);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(board.locator(".tile")).toHaveCount(144);
+});
+
+test("Turtle handles half-offset side tiles and overlapping upper tiles", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const tiles = Array(144).fill(null);
+    tiles[32] = 1;
+    tiles[33] = 1;
+    tiles[84] = 2;
+    tiles[139] = 3;
+    tiles[143] = 2;
+    const g = {
+      mode: "m",
+      moves: 0,
+      mahjongVersion: 2,
+      mahjongLayout: "turtle",
+      tiles,
+    };
+    localStorage.setItem("afterdark-mode", "m");
+    localStorage.setItem("afterdark-mahjong-layout", "turtle");
+    localStorage.setItem(
+      "afterdark-m-turtle",
+      JSON.stringify({ g, history: [], initial: g }),
+    );
+  });
+  await page.goto("/");
+  const sideBlocked = page.locator('[data-tile="32"]');
+  const covered = page.locator('[data-tile="139"]');
+  await expect(sideBlocked).toBeDisabled();
+  await expect(covered).toBeDisabled();
+  await expect(page.locator("#mahjong-count")).toHaveText("Tiles: 5 · Free: 3");
+
+  await page.locator('[data-tile="84"]').click();
+  await page.locator('[data-tile="143"]').click();
+  await expect(sideBlocked).toBeEnabled();
+  await expect(covered).toBeEnabled();
+  await expect(page.locator("#mahjong-count")).toHaveText("Tiles: 3 · Free: 3");
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(sideBlocked).toBeDisabled();
+  await expect(covered).toBeDisabled();
 });

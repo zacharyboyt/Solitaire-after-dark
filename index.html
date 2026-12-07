@@ -326,6 +326,10 @@
       }
 
       /* Game status and instructions */
+      #mahjong-count {
+        color: #b6bbc3;
+        font-variant-numeric: tabular-nums;
+      }
       #status {
         margin-left: auto;
         color: #b6bbc3;
@@ -369,6 +373,7 @@
         <option value="d3">Sudoku · Hard</option>
       </select>
       <select id="mahjong-layout" aria-label="Mahjong layout" hidden>
+        <option value="turtle">Classic · Turtle style</option>
         <option value="pyramid">Pyramid</option>
         <option value="tower">Tower</option>
         <option value="grid">Flat grid</option>
@@ -378,6 +383,7 @@
       <button onclick="restart()">Restart</button>
       <button onclick="hint()">Hint</button>
       <button onclick="showInstructions()">Instructions</button>
+      <span id="mahjong-count" hidden></span>
       <span id="status"></span>
     </header>
     <main>
@@ -806,6 +812,7 @@
         $("status").textContent = "Moves: " + g.moves;
         let m = g.mode;
         $("mahjong-layout").hidden = m !== "m";
+        $("mahjong-count").hidden = m !== "m";
         if (m[0] === "s" || m[0] === "k") {
           let sp = m[0] === "s",
             top = document.createElement("div");
@@ -935,7 +942,22 @@
       }
 
       // Each original arrangement uses the complete 144-tile set.
+      const turtleBase = [10, 10, 12, 12, 12, 10, 8, 10].map((width, y) => [
+        1 + (12 - width) / 2,
+        y,
+        width,
+        1,
+      ]);
+      turtleBase.push([0, 3.5, 1, 1], [13, 3.5, 2, 1]);
+
       const mahjongLayouts = {
+        turtle: buildMahjongLayout([
+          turtleBase,
+          [[4, 1, 6, 6]],
+          [[5, 2, 4, 4]],
+          [[6, 3, 2, 2]],
+          [[6.5, 3.5, 1, 1]],
+        ]),
         pyramid: buildMahjongLayout([
           [0, 0, 10, 8],
           [2, 1, 6, 6],
@@ -954,30 +976,35 @@
       };
 
       function buildMahjongLayout(layers) {
-        const positions = layers.flatMap(([left, top, width, height], level) =>
-          Array.from({ length: width * height }, (_, i) => ({
-            x: left + (i % width),
-            y: top + Math.floor(i / width),
-            level,
-          })),
+        const positions = layers.flatMap((layer, level) =>
+          (Array.isArray(layer[0]) ? layer : [layer]).flatMap(
+            ([left, top, width, height]) =>
+              Array.from({ length: width * height }, (_, i) => ({
+                x: left + (i % width),
+                y: top + Math.floor(i / width),
+                level,
+              })),
+          ),
         );
         // A tile can be covered by any upper layer or pinched by its neighbors.
         const blockers = positions.map(({ x, y, level }) => {
-          const neighbors = { above: [], left: -1, right: -1 };
+          const neighbors = { above: [], left: [], right: [] };
           positions.forEach((other, i) => {
-            if (other.y !== y) return;
-            if (other.x === x && other.level > level) neighbors.above.push(i);
+            if (Math.abs(other.y - y) >= 1) return;
+            const dx = other.x - x;
+            if (other.level > level && Math.abs(dx) < 1)
+              neighbors.above.push(i);
             if (other.level !== level) return;
-            if (other.x === x - 1) neighbors.left = i;
-            if (other.x === x + 1) neighbors.right = i;
+            if (dx === -1) neighbors.left.push(i);
+            if (dx === 1) neighbors.right.push(i);
           });
           return neighbors;
         });
         return {
           positions,
           blockers,
-          width: layers[0][2],
-          height: layers[0][3],
+          width: Math.max(...positions.map(({ x }) => x)) + 1,
+          height: Math.max(...positions.map(({ y }) => y)) + 1,
           topLevel: layers.length - 1,
         };
       }
@@ -1031,10 +1058,8 @@
         const { above, left, right } = layout.blockers[index];
         return (
           above.every((i) => tiles[i] === null) &&
-          (left === -1 ||
-            tiles[left] === null ||
-            right === -1 ||
-            tiles[right] === null)
+          (left.every((i) => tiles[i] === null) ||
+            right.every((i) => tiles[i] === null))
         );
       }
 
@@ -1055,7 +1080,8 @@
 
         // Shuffle both the faces and their legal removal positions. Retry if
         // random removals leave one tile exposed. A top-down pass always
-        // works because each layer contains an even number of tiles.
+        // works for even layers. Turtle has odd bottom and top layers, so
+        // remove the cap together with an exposed tile from the base first.
         const randomizedPairs = shuffle(pairs);
         for (let attempt = 0; ; attempt++) {
           const topDown = attempt >= 12;
@@ -1067,9 +1093,16 @@
               free(remaining, i, layout) ? [i] : [],
             );
             const highest = topDown ? positions[open.at(-1)].level : null;
-            const candidates = topDown
+            const highestOpen = topDown
               ? open.filter((i) => positions[i].level === highest)
               : open;
+            const candidates =
+              topDown && highestOpen.length === 1
+                ? [
+                    ...highestOpen,
+                    shuffle(open.filter((i) => positions[i].level === 0))[0],
+                  ]
+                : highestOpen;
             if (candidates.length < 2) break;
 
             const [a, b] = shuffle(candidates);
@@ -1132,12 +1165,16 @@
         const height = layout.height + 0.45;
         board.dataset.layout = layoutName;
         board.style.aspectRatio = width + " / " + height * 1.16;
+        let tilesLeft = 0;
+        let freeTiles = 0;
         g.tiles.forEach((face, i) => {
           if (face === null) return;
+          tilesLeft++;
           const { x, y, level } = positions[i];
           const tile = document.createElement("button");
           tile.className = "tile";
           tile.disabled = !free(g.tiles, i, layout);
+          if (!tile.disabled) freeTiles++;
           tile.classList.toggle("blocked", tile.disabled);
           tile.classList.toggle("chosen", sel === i);
           tile.classList.toggle("hinted", hintedTiles.includes(i));
@@ -1166,6 +1203,8 @@
           };
           board.append(tile);
         });
+        $("mahjong-count").textContent =
+          `Tiles: ${tilesLeft} · Free: ${freeTiles}`;
         return board;
       }
 
@@ -1275,8 +1314,11 @@
       try {
         $("mode").value = localStorage.getItem("afterdark-mode") || "s2";
         const layout = localStorage.getItem("afterdark-mahjong-layout");
-        if (Object.hasOwn(mahjongLayouts, layout))
+        if (Object.hasOwn(mahjongLayouts, layout)) {
           $("mahjong-layout").value = layout;
+        } else if (localStorage.getItem("afterdark-m")) {
+          $("mahjong-layout").value = "pyramid";
+        }
       } catch (e) {}
       load();
     </script>
