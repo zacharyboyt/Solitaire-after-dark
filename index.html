@@ -43,7 +43,7 @@
       .row {
         display: flex;
         gap: 8px;
-        margin-bottom: 18px;
+        margin-bottom: 10px;
       }
 
       /* Card-game board and piles */
@@ -64,22 +64,22 @@
         flex: 1;
         min-width: 0;
         position: relative;
-        min-height: 100px;
       }
       .card {
-        background: #e9e7e0;
-        color: #191919;
+        background: #272c34;
+        color: #d5d8df;
         position: relative;
         padding: 5px;
         font-weight: 700;
-        font-size: clamp(12px, 2.5vw, 25px);
+        font-size: clamp(12px, 2vw, 21px);
+        line-height: 1;
         user-select: none;
         touch-action: manipulation;
         cursor: pointer;
         box-shadow: 0 2px 4px #0007;
       }
       .red {
-        color: #a62939;
+        color: #f098a0;
       }
       .back {
         background: repeating-linear-gradient(
@@ -92,10 +92,35 @@
         color: transparent;
       }
       .stack .card:not(:first-child) {
-        margin-top: -105%;
+        margin-top: calc(9px - 140%);
       }
       .stack .card.up:not(:first-child) {
-        margin-top: -83%;
+        margin-top: calc(clamp(20px, 2.9vw, 33px) - 140%);
+      }
+      .card.can-drag {
+        touch-action: none;
+        cursor: grab;
+        -webkit-touch-callout: none;
+      }
+      .drag-source {
+        opacity: 0.35;
+      }
+      .drag-preview {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 10;
+        pointer-events: none;
+        will-change: transform;
+      }
+      .drag-preview .card {
+        position: absolute;
+        left: 0;
+        box-shadow: 0 5px 14px #0009;
+      }
+      .drop-target {
+        outline: 2px solid #a68b57;
+        border-radius: 7px;
       }
       .chosen {
         outline: 3px solid #e4b95e;
@@ -152,9 +177,23 @@
         margin-left: auto;
         color: #b6bbc3;
       }
-      #note {
-        color: #aeb4be;
-        font-size: 14px;
+      dialog {
+        width: min(28rem, calc(100% - 32px));
+        padding: 20px;
+        border: 1px solid #52565d;
+        border-radius: 10px;
+        background: #202328;
+        color: #e9e9e9;
+      }
+      dialog::backdrop {
+        background: #0009;
+      }
+      dialog h2 {
+        margin: 0 0 12px;
+        font-size: 19px;
+      }
+      #hint-text:empty {
+        display: none;
       }
       h1 {
         font-size: 19px;
@@ -174,16 +213,26 @@
         <option value="m">Mahjong</option>
         <option value="d1">Sudoku · Easy</option>
         <option value="d2">Sudoku · Medium</option>
-        <option value="d3">Sudoku · Hard</option></select
-      ><button onclick="newGame()">New game</button
-      ><button onclick="undo()">Undo</button
-      ><button onclick="restart()">Restart</button
-      ><button onclick="hint()">Hint</button><span id="status"></span>
+        <option value="d3">Sudoku · Hard</option>
+      </select>
+      <button onclick="newGame()">New game</button>
+      <button onclick="undo()">Undo</button>
+      <button onclick="restart()">Restart</button>
+      <button onclick="hint()">Hint</button>
+      <button onclick="showInstructions()">Instructions</button>
+      <span id="status"></span>
     </header>
     <main>
       <div id="board"></div>
-      <p id="note"></p>
     </main>
+    <dialog id="instructions" aria-labelledby="instructions-title">
+      <h2 id="instructions-title">Instructions</h2>
+      <p id="instructions-text"></p>
+      <p id="hint-text"></p>
+      <form method="dialog">
+        <button>Close</button>
+      </form>
+    </dialog>
     <script>
       // Shared game state and deck helpers.
       const $ = (id) => document.getElementById(id),
@@ -326,7 +375,7 @@
       $("mode").onchange = load;
 
       // Create the shared card and pile elements.
-      function card(c, fn, chosen = false) {
+      function card(c, fn, chosen = false, dragSelection) {
         let e = document.createElement("div");
         e.className =
           "card " +
@@ -343,8 +392,7 @@
           ev.stopPropagation();
           fn();
         };
-        e.draggable = c.up;
-        e.ondragstart = () => fn(true);
+        if (dragSelection) enableCardDrag(e, dragSelection);
         return e;
       }
       function slot(t, fn) {
@@ -380,26 +428,122 @@
         check();
         render();
       }
-      function choose(i, j, drag = false) {
-        if (sel && !drag && sel.i !== i) {
+      function tableauSelection(i, j) {
+        const cards = g.cols[i].slice(j);
+        const spider = g.mode[0] === "s";
+        const movable = cards.every((card, index) => {
+          if (!card.up) return false;
+          if (index === 0) return true;
+
+          const previous = cards[index - 1];
+          return (
+            previous.r === card.r + 1 &&
+            (spider ? previous.s === card.s : previous.s % 2 !== card.s % 2)
+          );
+        });
+        return movable ? { i, j, type: "c" } : null;
+      }
+
+      function choose(i, j) {
+        if (sel && sel.i !== i) {
           moveTo(i);
           return;
         }
-        let c = g.cols[i],
-          a = c.slice(j),
-          sp = g.mode[0] === "s";
-        if (
-          a.every(
-            (x, k) =>
-              x.up &&
-              (!k ||
-                (a[k - 1].r === x.r + 1 &&
-                  (sp ? a[k - 1].s === x.s : a[k - 1].s % 2 !== x.s % 2))),
-          )
-        ) {
-          sel = { i, j, type: "c" };
-          if (!drag) render();
+        const selection = tableauSelection(i, j);
+        if (selection) {
+          sel = selection;
+          render();
         }
+      }
+
+      // Capture the pointer so a card or run follows a finger across the board.
+      function enableCardDrag(source, selection) {
+        source.classList.add("can-drag");
+        const onTap = source.onclick;
+        let gesture;
+        let suppressTap = false;
+
+        source.onclick = (event) => {
+          if (!suppressTap) onTap(event);
+        };
+        source.onpointerdown = (event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          suppressTap = false;
+          gesture = { id: event.pointerId, x: event.clientX, y: event.clientY };
+          source.setPointerCapture(gesture.id);
+        };
+
+        source.onpointermove = (event) => {
+          if (gesture?.id !== event.pointerId) return;
+          const dx = event.clientX - gesture.x;
+          const dy = event.clientY - gesture.y;
+          if (!gesture.preview) {
+            if (Math.hypot(dx, dy) < 6) return;
+
+            suppressTap = true;
+            const bounds = source.getBoundingClientRect();
+            const cards =
+              selection.type === "w"
+                ? [source]
+                : Array.from(source.parentElement.children).slice(selection.j);
+            const preview = document.createElement("div");
+            preview.className = "drag-preview";
+            preview.setAttribute("aria-hidden", "true");
+            preview.style.width = bounds.width + "px";
+            for (const card of cards) {
+              const copy = card.cloneNode(true);
+              copy.classList.remove("chosen");
+              copy.style.top =
+                card.getBoundingClientRect().top - bounds.top + "px";
+              preview.append(copy);
+              card.classList.add("drag-source");
+            }
+            document.body.append(preview);
+            Object.assign(gesture, { bounds, cards, preview });
+          }
+
+          const { bounds, preview, target } = gesture;
+          preview.style.transform = `translate3d(${bounds.left + dx}px, ${bounds.top + dy}px, 0)`;
+          const nextTarget = document
+            .elementFromPoint(event.clientX, event.clientY)
+            ?.closest("[data-tableau], [data-foundation]");
+          if (target !== nextTarget) {
+            target?.classList.remove("drop-target");
+            nextTarget?.classList.add("drop-target");
+            gesture.target = nextTarget;
+          }
+        };
+
+        function finish(event) {
+          if (gesture?.id !== event.pointerId) return;
+          const { preview, cards, target } = gesture;
+          gesture = undefined;
+          if (!preview) return;
+
+          preview.remove();
+          target?.classList.remove("drop-target");
+          cards.forEach((card) => card.classList.remove("drag-source"));
+          if (event.type !== "pointerup" || !source.isConnected) return;
+
+          const destination = document
+            .elementFromPoint(event.clientX, event.clientY)
+            ?.closest("[data-tableau], [data-foundation]");
+          if (!destination) return;
+          sel = selection;
+          if (destination.dataset.tableau !== undefined) {
+            moveTo(Number(destination.dataset.tableau));
+          } else {
+            foundation(Number(destination.dataset.foundation));
+            if (sel) {
+              sel = null;
+              render();
+            }
+          }
+        }
+
+        source.onpointerup = finish;
+        source.onpointercancel = finish;
+        source.onlostpointercapture = finish;
       }
 
       // Remove completed same-suit runs from Spider columns.
@@ -468,9 +612,11 @@
           let sp = m[0] === "s",
             top = document.createElement("div");
           top.className = "row";
-          function add(e) {
+          function add(e, foundationIndex) {
             let c = document.createElement("div");
             c.className = "col";
+            if (foundationIndex !== undefined)
+              c.dataset.foundation = foundationIndex;
             c.append(e);
             top.append(c);
           }
@@ -488,6 +634,7 @@
                       render();
                     },
                     sel?.type === "w",
+                    { type: "w", j: g.waste.length - 1 },
                   )
                 : slot("Waste", () => {}),
             );
@@ -496,6 +643,7 @@
                 g.f[i].length
                   ? card(g.f[i].at(-1), () => foundation(i))
                   : slot(suits[i], () => foundation(i)),
+                i,
               );
           }
           b.append(top);
@@ -504,27 +652,21 @@
           g.cols.forEach((a, i) => {
             let c = document.createElement("div");
             c.className = "col stack";
-            c.ondragover = (e) => e.preventDefault();
-            c.ondrop = (e) => {
-              e.preventDefault();
-              moveTo(i);
-            };
+            c.dataset.tableau = i;
             if (!a.length) c.append(slot("·", () => moveTo(i)));
             a.forEach((x, j) =>
               c.append(
                 card(
                   x,
-                  (d) => choose(i, j, d),
+                  () => choose(i, j),
                   sel?.type === "c" && sel.i === i && j >= sel.j,
+                  tableauSelection(i, j),
                 ),
               ),
             );
             row.append(c);
           });
           b.append(row);
-          $("note").textContent = sp
-            ? "Select a same-suit descending sequence, then its destination. Fill empty columns before dealing."
-            : "Select a card or sequence, then a destination or foundation.";
           if (sp ? g.done === 8 : g.f.every((a) => a.length === 13))
             $("status").textContent = "You win!";
         } else if (m === "m") {
@@ -572,8 +714,6 @@
             grid.append(e);
           });
           b.append(grid);
-          $("note").textContent =
-            "Match identical tiles that have a free left or right edge. Flat layout.";
           if (g.tiles.every((x) => x === null))
             $("status").textContent = "You win!";
         } else {
@@ -608,8 +748,6 @@
             keys.append(e);
           }
           b.append(keys);
-          $("note").textContent =
-            "Fill every row, column and 3 × 3 box with digits 1–9.";
           if (g.values.every((v, i) => v === g.solution[i]))
             $("status").textContent = "You win!";
         }
@@ -633,6 +771,19 @@
         sel = i;
         render();
       }
+      function showInstructions(hintText = "") {
+        const mode = g.mode[0];
+        const instructions = {
+          k: "Drag or tap a face-up card or alternating-color descending run to move it. Build foundations from Ace to King by suit. Only kings can fill empty columns.",
+          s: "Drag or tap a same-suit descending run to move it. Fill empty columns before dealing a new row from the stock.",
+          m: "Match identical tiles that have a free left or right edge.",
+          d: "Fill every row, column and 3 × 3 box with digits 1–9.",
+        };
+        $("instructions-text").textContent = instructions[mode];
+        $("hint-text").textContent = hintText;
+        $("instructions").showModal();
+      }
+
       function hint() {
         if (g.mode[0] === "d") {
           let i = g.values.findIndex((v, i) => v !== g.solution[i]);
@@ -651,16 +802,24 @@
               render();
               return;
             }
-          $("note").textContent = "No available matches. Undo or start again.";
+          showInstructions("No available matches. Undo or start again.");
         } else {
-          $("note").textContent =
-            "Look for descending sequences or available foundation moves; deal if no move is available.";
+          showInstructions(
+            g.mode[0] === "s"
+              ? "Look for a same-suit run you can extend, or deal from the stock."
+              : "Look for descending sequences or available foundation moves, or deal from the stock.",
+          );
         }
       }
 
       // Connect keyboard input and restore the last selected mode.
       document.onkeydown = (e) => {
-        if (g.mode[0] === "d" && /^[0-9]$/.test(e.key)) enter(+e.key);
+        if (
+          !$("instructions").open &&
+          g.mode[0] === "d" &&
+          /^[0-9]$/.test(e.key)
+        )
+          enter(+e.key);
       };
       try {
         $("mode").value = localStorage.getItem("afterdark-mode") || "s2";
