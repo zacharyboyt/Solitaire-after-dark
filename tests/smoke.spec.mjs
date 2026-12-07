@@ -31,16 +31,21 @@ test("the home page loads and every game mode renders", async ({ page }) => {
 test("a Klondike draw survives reload and can be undone", async ({ page }) => {
   await page.goto("/");
   await page.locator("#mode").selectOption("k1");
-  await page.getByText("Stock 24", { exact: true }).click();
+  await page.getByRole("button", { name: "Stock: 24 cards" }).click();
   await expect(page.locator("#status")).toHaveText("Moves: 1");
+  await expect(page.locator(".card.flip-in")).toHaveCount(1);
 
   await page.reload();
   await expect(page.locator("#mode")).toHaveValue("k1");
-  await expect(page.getByText("Stock 23", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Stock: 23 cards" }),
+  ).toBeVisible();
   await expect(page.locator("#status")).toHaveText("Moves: 1");
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByText("Stock 24", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Stock: 24 cards" }),
+  ).toBeVisible();
   await expect(page.locator("#status")).toHaveText("Moves: 0");
 });
 
@@ -121,9 +126,8 @@ test.describe("iPad-sized touch controls", () => {
     await expect(page.locator("#status")).toHaveText("Moves: 1");
     await expect(page.locator(".drag-preview")).toHaveCount(0);
 
-    // Reload the starting fixture before exercising the independent tap path.
+    await page.getByRole("button", { name: "Undo" }).tap();
     await client.detach();
-    await page.reload();
     await expect(page.locator("#status")).toHaveText("Moves: 0");
     await first.tap({ position: { x: start.width / 2, y: 10 } });
     await columns.nth(1).locator(".card").tap();
@@ -160,6 +164,38 @@ test("drags a Klondike waste card to its foundation with a mouse", async ({
   const waste = page.locator(".row").first().locator(".card");
   const foundation = page.locator('[data-foundation="0"]');
   await waste.dragTo(foundation);
-  await expect(foundation.locator(".card")).toContainText("A♠");
+  await expect(foundation.locator(".card.stack-in")).toContainText("A♠");
   await expect(page.locator("#status")).toHaveText("Moves: 1");
+});
+
+test("Mahjong opens on a layered board with a playable matching pair", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("#mode").selectOption("m");
+  await expect(page.locator(".mahjong-board .tile")).toHaveCount(72);
+  await expect(page.locator('[data-tile="18"]')).toBeDisabled();
+  await expect(page.locator('[data-tile="64"]')).toBeEnabled();
+
+  await page.getByRole("button", { name: "Hint" }).click();
+  const suggested = await page
+    .locator(".tile.hinted")
+    .evaluateAll((tiles) =>
+      tiles.map((tile) => ({
+        index: tile.dataset.tile,
+        face: tile.textContent,
+      })),
+    );
+  expect(suggested).toHaveLength(2);
+  expect(suggested[0].face).toBe(suggested[1].face);
+
+  for (const { index } of suggested) {
+    await page.locator(`[data-tile="${index}"]`).click();
+  }
+  await expect(page.locator(".tile")).toHaveCount(70);
+  await expect(page.locator("#status")).toHaveText("Moves: 1");
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".tile")).toHaveCount(72);
+  await expect(page.locator("#status")).toHaveText("Moves: 0");
 });
