@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Solitaire After Dark</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #15171a;
+        color: #e9e9e9;
+        font: 16px system-ui;
+      }
+      header {
+        padding: 16px;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+        background: #202328;
+      }
+      button,
+      select {
+        background: #30343a;
+        color: #eee;
+        border: 1px solid #50555c;
+        border-radius: 7px;
+        padding: 10px;
+        cursor: pointer;
+        font: inherit;
+      }
+      button:hover {
+        background: #454b53;
+      }
+      main {
+        padding: 16px;
+        max-width: 1200px;
+        margin: auto;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 18px;
+      }
+
+      /* Card-game board and piles */
+      .slot,
+      .card {
+        width: 100%;
+        aspect-ratio: 2.5/3.5;
+        border-radius: 7px;
+        border: 1px solid #52565d;
+      }
+      .slot {
+        background: #22262b;
+        display: grid;
+        place-items: center;
+        color: #888;
+      }
+      .col {
+        flex: 1;
+        min-width: 0;
+        position: relative;
+        min-height: 100px;
+      }
+      .card {
+        background: #e9e7e0;
+        color: #191919;
+        position: relative;
+        padding: 5px;
+        font-weight: 700;
+        font-size: clamp(12px, 2.5vw, 25px);
+        user-select: none;
+        touch-action: manipulation;
+        cursor: pointer;
+        box-shadow: 0 2px 4px #0007;
+      }
+      .red {
+        color: #a62939;
+      }
+      .back {
+        background: repeating-linear-gradient(
+          45deg,
+          #343d50,
+          #343d50 5px,
+          #45516a 5px,
+          #45516a 10px
+        );
+        color: transparent;
+      }
+      .stack .card:not(:first-child) {
+        margin-top: -105%;
+      }
+      .stack .card.up:not(:first-child) {
+        margin-top: -83%;
+      }
+      .chosen {
+        outline: 3px solid #e4b95e;
+        z-index: 2;
+      }
+      .pip {
+        position: absolute;
+        top: 40%;
+        left: 0;
+        right: 0;
+        text-align: center;
+        font-size: 1.5em;
+      }
+
+      /* Mahjong and Sudoku grids */
+      .grid {
+        display: grid;
+        gap: 3px;
+        max-width: 520px;
+        margin: 20px auto;
+      }
+      .cell {
+        aspect-ratio: 1;
+        display: grid;
+        place-items: center;
+        background: #292e35;
+        border: 1px solid #444;
+        font-size: clamp(16px, 4vw, 28px);
+        cursor: pointer;
+      }
+      .given {
+        color: #eee;
+        font-weight: bold;
+      }
+      .entry {
+        color: #8fc8ff;
+      }
+      .tile {
+        background: #ddd9cc;
+        color: #222;
+        border-radius: 5px;
+        display: grid;
+        place-items: center;
+        aspect-ratio: 0.8;
+        font-size: clamp(16px, 4vw, 34px);
+        cursor: pointer;
+      }
+      .blocked {
+        opacity: 0.55;
+      }
+
+      /* Game status and instructions */
+      #status {
+        margin-left: auto;
+        color: #b6bbc3;
+      }
+      #note {
+        color: #aeb4be;
+        font-size: 14px;
+      }
+      h1 {
+        font-size: 19px;
+        margin: 0 12px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>After Dark</h1>
+      <select id="mode">
+        <option value="k1">Solitaire · Draw 1</option>
+        <option value="k3">Solitaire · Draw 3</option>
+        <option value="s1">Spider · 1 suit</option>
+        <option value="s2">Spider · 2 suits</option>
+        <option value="s4">Spider · 4 suits</option>
+        <option value="m">Mahjong</option>
+        <option value="d1">Sudoku · Easy</option>
+        <option value="d2">Sudoku · Medium</option>
+        <option value="d3">Sudoku · Hard</option></select
+      ><button onclick="newGame()">New game</button
+      ><button onclick="undo()">Undo</button
+      ><button onclick="restart()">Restart</button
+      ><button onclick="hint()">Hint</button><span id="status"></span>
+    </header>
+    <main>
+      <div id="board"></div>
+      <p id="note"></p>
+    </main>
+    <script>
+      // Shared game state and deck helpers.
+      const $ = (id) => document.getElementById(id),
+        suits = ["♠", "♥", "♣", "♦"],
+        ranks = [
+          "",
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K",
+        ];
+      let g,
+        sel = null,
+        history = [],
+        initial;
+      const clone = (x) => JSON.parse(JSON.stringify(x)),
+        shuffle = (a) => {
+          for (let i = a.length - 1; i > 0; i--) {
+            let j = Math.floor(Math.random() * (i + 1));
+            [a[i], a[j]] = [a[j], a[i]];
+          }
+          return a;
+        },
+        deck = (n = 4, copies = 1) =>
+          shuffle(
+            Array.from({ length: copies }, () =>
+              Array.from({ length: n }, (_, s) =>
+                Array.from({ length: 13 }, (_, i) => ({
+                  r: i + 1,
+                  s,
+                  up: false,
+                })),
+              ).flat(),
+            ).flat(),
+          );
+
+      // Persist each mode independently. Keep snapshots for undo and restart.
+      function save() {
+        try {
+          localStorage.setItem(
+            "afterdark-" + g.mode,
+            JSON.stringify({ g, history, initial }),
+          );
+          localStorage.setItem("afterdark-mode", g.mode);
+        } catch (e) {}
+      }
+      function commit() {
+        history.push(clone(g));
+        g.moves++;
+        sel = null;
+      }
+      function undo() {
+        if (history.length) {
+          g = history.pop();
+          sel = null;
+          render();
+        }
+      }
+      function restart() {
+        if (initial) {
+          g = clone(initial);
+          history = [];
+          sel = null;
+          render();
+        }
+      }
+
+      // Create a starting board for the selected game mode.
+      function newGame() {
+        let mode = $("mode").value;
+        g = { mode, moves: 0 };
+        if (mode[0] === "s") {
+          let n = +mode[1],
+            d = deck(n, 8 / n);
+          g.cols = Array.from({ length: 10 }, (_, i) =>
+            d.splice(0, i < 4 ? 6 : 5),
+          );
+          g.cols.forEach((c) => (c.at(-1).up = true));
+          g.stock = d;
+          g.done = 0;
+        } else if (mode[0] === "k") {
+          let d = deck();
+          g.cols = Array.from({ length: 7 }, (_, i) => d.splice(0, i + 1));
+          g.cols.forEach((c) => (c.at(-1).up = true));
+          g.stock = d;
+          g.waste = [];
+          g.f = [[], [], [], []];
+        } else if (mode === "m") {
+          let a = shuffle(
+            Array.from({ length: 36 }, (_, i) => [i % 18, i % 18]).flat(),
+          );
+          g.tiles = a;
+        } else {
+          let p = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+            rows = shuffle([0, 1, 2]).flatMap((b) =>
+              shuffle([0, 1, 2]).map((x) => b * 3 + x),
+            ),
+            cols = shuffle([0, 1, 2]).flatMap((b) =>
+              shuffle([0, 1, 2]).map((x) => b * 3 + x),
+            );
+          g.solution = rows.flatMap((r) =>
+            cols.map((c) => p[(r * 3 + Math.floor(r / 3) + c) % 9]),
+          );
+          g.values = g.solution.slice();
+          shuffle([...Array(81).keys()])
+            .slice(0, [0, 35, 44, 50][+mode[1]])
+            .forEach((i) => (g.values[i] = 0));
+          g.given = g.values.map(Boolean);
+        }
+        initial = clone(g);
+        history = [];
+        sel = null;
+        render();
+      }
+
+      // Restore the selected mode, or start a fresh board.
+      function load() {
+        try {
+          let x = JSON.parse(
+            localStorage.getItem("afterdark-" + $("mode").value),
+          );
+          if (x) {
+            ({ g, history, initial } = x);
+            sel = null;
+            render();
+            return;
+          }
+        } catch (e) {}
+        newGame();
+      }
+      $("mode").onchange = load;
+
+      // Create the shared card and pile elements.
+      function card(c, fn, chosen = false) {
+        let e = document.createElement("div");
+        e.className =
+          "card " +
+          (c.up ? "up " + (c.s % 2 ? "red" : "") : "back") +
+          (chosen ? " chosen" : "");
+        e.innerHTML = c.up
+          ? ranks[c.r] +
+            suits[c.s] +
+            "<span class=pip>" +
+            suits[c.s] +
+            "</span>"
+          : "";
+        e.onclick = (ev) => {
+          ev.stopPropagation();
+          fn();
+        };
+        e.draggable = c.up;
+        e.ondragstart = () => fn(true);
+        return e;
+      }
+      function slot(t, fn) {
+        let e = document.createElement("div");
+        e.className = "slot";
+        e.textContent = t;
+        e.onclick = fn;
+        return e;
+      }
+
+      // Apply the tableau rules for Klondike and Spider.
+      function moveTo(i) {
+        if (!sel) return;
+        let src = sel.type === "w" ? g.waste : g.cols[sel.i],
+          seq = src.slice(sel.j),
+          dst = g.cols[i],
+          last = dst.at(-1),
+          sp = g.mode[0] === "s";
+        if (
+          src === dst ||
+          !seq.length ||
+          !(last
+            ? last.r === seq[0].r + 1 && (sp || last.s % 2 !== seq[0].s % 2)
+            : sp || seq[0].r === 13)
+        ) {
+          sel = null;
+          render();
+          return;
+        }
+        commit();
+        dst.push(...src.splice(src.length - seq.length));
+        if (src.length) src.at(-1).up = true;
+        check();
+        render();
+      }
+      function choose(i, j, drag = false) {
+        if (sel && !drag && sel.i !== i) {
+          moveTo(i);
+          return;
+        }
+        let c = g.cols[i],
+          a = c.slice(j),
+          sp = g.mode[0] === "s";
+        if (
+          a.every(
+            (x, k) =>
+              x.up &&
+              (!k ||
+                (a[k - 1].r === x.r + 1 &&
+                  (sp ? a[k - 1].s === x.s : a[k - 1].s % 2 !== x.s % 2))),
+          )
+        ) {
+          sel = { i, j, type: "c" };
+          if (!drag) render();
+        }
+      }
+
+      // Remove completed same-suit runs from Spider columns.
+      function check() {
+        if (g.mode[0] === "s")
+          for (let c of g.cols) {
+            let a = c.slice(-13);
+            while (
+              a.length === 13 &&
+              a.every((x, i) => x.up && x.r === 13 - i && x.s === a[0].s)
+            ) {
+              c.splice(-13);
+              g.done++;
+              if (c.length) c.at(-1).up = true;
+              a = c.slice(-13);
+            }
+          }
+      }
+
+      // Deal a Spider row, or draw from or recycle the Klondike stock.
+      function deal() {
+        if (g.mode[0] === "s") {
+          if (!g.stock.length || g.cols.some((c) => !c.length)) return;
+          commit();
+          g.cols.forEach((c) => {
+            let x = g.stock.pop();
+            x.up = true;
+            c.push(x);
+          });
+          check();
+        } else {
+          if (!g.stock.length && !g.waste.length) return;
+          commit();
+          if (!g.stock.length) {
+            g.stock = g.waste.reverse();
+            g.waste = [];
+            g.stock.forEach((c) => (c.up = false));
+          } else
+            for (let i = 0; i < +g.mode[1] && g.stock.length; i++) {
+              let x = g.stock.pop();
+              x.up = true;
+              g.waste.push(x);
+            }
+        }
+        render();
+      }
+      function foundation(i) {
+        if (!sel) return;
+        let src = sel.type === "w" ? g.waste : g.cols[sel.i],
+          c = src.at(-1);
+        if (sel.j !== src.length - 1 || c.s !== i || c.r !== g.f[i].length + 1)
+          return;
+        commit();
+        g.f[i].push(src.pop());
+        if (src.length) src.at(-1).up = true;
+        render();
+      }
+
+      // Redraw the active board and save its state.
+      function render() {
+        let b = $("board");
+        b.innerHTML = "";
+        $("status").textContent = "Moves: " + g.moves;
+        let m = g.mode;
+        if (m[0] === "s" || m[0] === "k") {
+          let sp = m[0] === "s",
+            top = document.createElement("div");
+          top.className = "row";
+          function add(e) {
+            let c = document.createElement("div");
+            c.className = "col";
+            c.append(e);
+            top.append(c);
+          }
+          add(slot("Stock " + g.stock.length, deal));
+          if (sp) {
+            for (let i = 0; i < 8; i++)
+              add(slot(i < g.done ? "✓" : "♠", () => {}));
+          } else {
+            add(
+              g.waste.length
+                ? card(
+                    g.waste.at(-1),
+                    () => {
+                      sel = { type: "w", j: g.waste.length - 1 };
+                      render();
+                    },
+                    sel?.type === "w",
+                  )
+                : slot("Waste", () => {}),
+            );
+            for (let i = 0; i < 4; i++)
+              add(
+                g.f[i].length
+                  ? card(g.f[i].at(-1), () => foundation(i))
+                  : slot(suits[i], () => foundation(i)),
+              );
+          }
+          b.append(top);
+          let row = document.createElement("div");
+          row.className = "row";
+          g.cols.forEach((a, i) => {
+            let c = document.createElement("div");
+            c.className = "col stack";
+            c.ondragover = (e) => e.preventDefault();
+            c.ondrop = (e) => {
+              e.preventDefault();
+              moveTo(i);
+            };
+            if (!a.length) c.append(slot("·", () => moveTo(i)));
+            a.forEach((x, j) =>
+              c.append(
+                card(
+                  x,
+                  (d) => choose(i, j, d),
+                  sel?.type === "c" && sel.i === i && j >= sel.j,
+                ),
+              ),
+            );
+            row.append(c);
+          });
+          b.append(row);
+          $("note").textContent = sp
+            ? "Select a same-suit descending sequence, then its destination. Fill empty columns before dealing."
+            : "Select a card or sequence, then a destination or foundation.";
+          if (sp ? g.done === 8 : g.f.every((a) => a.length === 13))
+            $("status").textContent = "You win!";
+        } else if (m === "m") {
+          let grid = document.createElement("div");
+          grid.className = "grid";
+          grid.style.gridTemplateColumns = "repeat(12,1fr)";
+          grid.style.maxWidth = "900px";
+          g.tiles.forEach((v, i) => {
+            let e = document.createElement("div");
+            if (v !== null) {
+              e.className =
+                "tile" +
+                (!free(i) ? " blocked" : "") +
+                (sel === i ? " chosen" : "");
+              e.textContent = [
+                "一",
+                "二",
+                "三",
+                "四",
+                "五",
+                "六",
+                "七",
+                "八",
+                "九",
+                "東",
+                "南",
+                "西",
+                "北",
+                "中",
+                "發",
+                "白",
+                "竹",
+                "筒",
+              ][v];
+              e.onclick = () => {
+                if (!free(i)) return;
+                if (sel !== null && sel !== i && g.tiles[sel] === v) {
+                  let j = sel;
+                  commit();
+                  g.tiles[j] = g.tiles[i] = null;
+                } else sel = i;
+                render();
+              };
+            }
+            grid.append(e);
+          });
+          b.append(grid);
+          $("note").textContent =
+            "Match identical tiles that have a free left or right edge. Flat layout.";
+          if (g.tiles.every((x) => x === null))
+            $("status").textContent = "You win!";
+        } else {
+          let grid = document.createElement("div");
+          grid.className = "grid";
+          grid.style.gridTemplateColumns = "repeat(9,1fr)";
+          g.values.forEach((v, i) => {
+            let e = document.createElement("div");
+            e.className =
+              "cell " +
+              (g.given[i] ? "given" : "entry") +
+              (sel === i ? " chosen" : "");
+            e.textContent = v || "";
+            if (i % 9 === 2 || i % 9 === 5)
+              e.style.borderRight = "3px solid #aaa";
+            if (Math.floor(i / 9) % 3 === 2)
+              e.style.borderBottom = "3px solid #aaa";
+            e.onclick = () => {
+              sel = i;
+              render();
+            };
+            grid.append(e);
+          });
+          b.append(grid);
+          let keys = document.createElement("div");
+          keys.className = "row";
+          keys.style.justifyContent = "center";
+          for (let n = 0; n <= 9; n++) {
+            let e = document.createElement("button");
+            e.textContent = n || "Clear";
+            e.onclick = () => enter(n);
+            keys.append(e);
+          }
+          b.append(keys);
+          $("note").textContent =
+            "Fill every row, column and 3 × 3 box with digits 1–9.";
+          if (g.values.every((v, i) => v === g.solution[i]))
+            $("status").textContent = "You win!";
+        }
+        save();
+      }
+
+      // Mahjong tiles are available when either horizontal edge is open.
+      function free(i) {
+        return (
+          i % 12 === 0 ||
+          i % 12 === 11 ||
+          g.tiles[i - 1] === null ||
+          g.tiles[i + 1] === null
+        );
+      }
+      function enter(n) {
+        if (sel === null || g.given[sel]) return;
+        let i = sel;
+        commit();
+        g.values[i] = n;
+        sel = i;
+        render();
+      }
+      function hint() {
+        if (g.mode[0] === "d") {
+          let i = g.values.findIndex((v, i) => v !== g.solution[i]);
+          if (i >= 0) {
+            sel = i;
+            enter(g.solution[i]);
+          }
+        } else if (g.mode === "m") {
+          for (let i = 0; i < g.tiles.length; i++)
+            if (
+              g.tiles[i] !== null &&
+              free(i) &&
+              g.tiles.some((v, j) => j !== i && v === g.tiles[i] && free(j))
+            ) {
+              sel = i;
+              render();
+              return;
+            }
+          $("note").textContent = "No available matches. Undo or start again.";
+        } else {
+          $("note").textContent =
+            "Look for descending sequences or available foundation moves; deal if no move is available.";
+        }
+      }
+
+      // Connect keyboard input and restore the last selected mode.
+      document.onkeydown = (e) => {
+        if (g.mode[0] === "d" && /^[0-9]$/.test(e.key)) enter(+e.key);
+      };
+      try {
+        $("mode").value = localStorage.getItem("afterdark-mode") || "s2";
+      } catch (e) {}
+      load();
+    </script>
+  </body>
+</html>
