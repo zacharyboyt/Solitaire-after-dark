@@ -246,3 +246,44 @@ test("Mahjong matches different flowers with each other and different seasons wi
   await page.getByRole("button", { name: "Orchid" }).click();
   await expect(page.locator("#status")).toHaveText("You win!");
 });
+
+test("Mahjong layout menu keeps a separate game for each arrangement", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const layout = page.getByLabel("Mahjong layout");
+  await expect(layout).toBeHidden();
+
+  await page.locator("#mode").selectOption("m");
+  await expect(layout).toHaveValue("pyramid");
+  const board = page.locator(".mahjong-board");
+  await expect(board).toHaveAttribute("data-layout", "pyramid");
+  await page.getByRole("button", { name: "Hint" }).click();
+  const pair = await page
+    .locator(".tile.hinted")
+    .evaluateAll((tiles) => tiles.map((tile) => tile.dataset.tile));
+  for (const index of pair) {
+    await board.locator(`[data-tile="${index}"]`).click();
+  }
+  await expect(board.locator(".tile")).toHaveCount(142);
+
+  await layout.selectOption("tower");
+  await expect(board).toHaveAttribute("data-layout", "tower");
+  await expect(board.locator(".tile")).toHaveCount(144);
+  await expect(board.locator('[data-tile="0"]')).toBeDisabled();
+
+  await layout.selectOption("grid");
+  await expect(board).toHaveAttribute("data-layout", "grid");
+  await expect(board.locator(".tile")).toHaveCount(144);
+  await expect(board.locator('[data-tile="0"]')).toBeEnabled();
+  await expect(board.locator('[data-tile="1"]')).toBeDisabled();
+
+  await page.reload();
+  await expect(layout).toHaveValue("grid");
+  await expect(board).toHaveAttribute("data-layout", "grid");
+
+  await layout.selectOption("pyramid");
+  await expect(board.locator(".tile")).toHaveCount(142);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(board.locator(".tile")).toHaveCount(144);
+});

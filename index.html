@@ -235,7 +235,6 @@
         position: relative;
         width: min(100%, 780px);
         margin: 14px auto;
-        aspect-ratio: 10.45 / 9.8;
         isolation: isolate;
       }
       .tile {
@@ -369,6 +368,11 @@
         <option value="d2">Sudoku · Medium</option>
         <option value="d3">Sudoku · Hard</option>
       </select>
+      <select id="mahjong-layout" aria-label="Mahjong layout" hidden>
+        <option value="pyramid">Pyramid</option>
+        <option value="tower">Tower</option>
+        <option value="grid">Flat grid</option>
+      </select>
       <button onclick="newGame()">New game</button>
       <button onclick="undo()">Undo</button>
       <button onclick="restart()">Restart</button>
@@ -433,14 +437,26 @@
             ).flat(),
           );
 
-      // Persist each mode independently. Keep snapshots for undo and restart.
+      function saveKey(mode, layout) {
+        return mode === "m" && layout !== "pyramid"
+          ? "afterdark-m-" + layout
+          : "afterdark-" + mode;
+      }
+
+      // Persist each game and Mahjong layout independently.
       function save() {
         try {
           localStorage.setItem(
-            "afterdark-" + g.mode,
+            saveKey(g.mode, g.mahjongLayout ?? "pyramid"),
             JSON.stringify({ g, history, initial }),
           );
           localStorage.setItem("afterdark-mode", g.mode);
+          if (g.mode === "m") {
+            localStorage.setItem(
+              "afterdark-mahjong-layout",
+              g.mahjongLayout ?? "pyramid",
+            );
+          }
         } catch (e) {}
       }
       function commit() {
@@ -490,7 +506,8 @@
           g.f = [[], [], [], []];
         } else if (mode === "m") {
           g.mahjongVersion = 2;
-          g.tiles = newMahjongTiles();
+          g.mahjongLayout = $("mahjong-layout").value;
+          g.tiles = newMahjongTiles(mahjongLayouts[g.mahjongLayout]);
         } else {
           let p = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]),
             rows = shuffle([0, 1, 2]).flatMap((b) =>
@@ -519,7 +536,9 @@
         hintedTiles = [];
         try {
           let x = JSON.parse(
-            localStorage.getItem("afterdark-" + $("mode").value),
+            localStorage.getItem(
+              saveKey($("mode").value, $("mahjong-layout").value),
+            ),
           );
           if (x && (x.g.mode !== "m" || x.g.mahjongVersion === 2)) {
             ({ g, history, initial } = x);
@@ -531,6 +550,7 @@
         newGame();
       }
       $("mode").onchange = load;
+      $("mahjong-layout").onchange = load;
 
       // Create the shared card and pile elements.
       function card(c, fn, chosen = false, dragSelection) {
@@ -785,6 +805,7 @@
         b.innerHTML = "";
         $("status").textContent = "Moves: " + g.moves;
         let m = g.mode;
+        $("mahjong-layout").hidden = m !== "m";
         if (m[0] === "s" || m[0] === "k") {
           let sp = m[0] === "s",
             top = document.createElement("div");
@@ -913,20 +934,53 @@
         return button;
       }
 
-      // Original 144-tile layout, with progressively stepped terraces.
-      const mahjongLayout = [
-        [0, 0, 10, 8],
-        [2, 1, 6, 6],
-        [3, 2, 4, 4],
-        [3, 3, 4, 2],
-        [4, 3, 2, 2],
-      ].flatMap(([left, top, width, height], level) =>
-        Array.from({ length: width * height }, (_, i) => ({
-          x: left + (i % width),
-          y: top + Math.floor(i / width),
-          level,
-        })),
-      );
+      // Each original arrangement uses the complete 144-tile set.
+      const mahjongLayouts = {
+        pyramid: buildMahjongLayout([
+          [0, 0, 10, 8],
+          [2, 1, 6, 6],
+          [3, 2, 4, 4],
+          [3, 3, 4, 2],
+          [4, 3, 2, 2],
+        ]),
+        tower: buildMahjongLayout([
+          [0, 0, 8, 6],
+          [0, 0, 8, 6],
+          [1, 1, 6, 4],
+          [2, 1, 4, 4],
+          [2, 2, 4, 2],
+        ]),
+        grid: buildMahjongLayout([[0, 0, 12, 12]]),
+      };
+
+      function buildMahjongLayout(layers) {
+        const positions = layers.flatMap(([left, top, width, height], level) =>
+          Array.from({ length: width * height }, (_, i) => ({
+            x: left + (i % width),
+            y: top + Math.floor(i / width),
+            level,
+          })),
+        );
+        // A tile can be covered by any upper layer or pinched by its neighbors.
+        const blockers = positions.map(({ x, y, level }) => {
+          const neighbors = { above: [], left: -1, right: -1 };
+          positions.forEach((other, i) => {
+            if (other.y !== y) return;
+            if (other.x === x && other.level > level) neighbors.above.push(i);
+            if (other.level !== level) return;
+            if (other.x === x - 1) neighbors.left = i;
+            if (other.x === x + 1) neighbors.right = i;
+          });
+          return neighbors;
+        });
+        return {
+          positions,
+          blockers,
+          width: layers[0][2],
+          height: layers[0][3],
+          topLevel: layers.length - 1,
+        };
+      }
 
       const numberedTiles = ["dots", "bamboo", "characters"].flatMap((suit) =>
         Array.from({ length: 9 }, (_, i) => ({
@@ -972,22 +1026,9 @@
       ];
       const standardFaceCount = 34;
 
-      // Precompute which spots can block each tile, including all higher layers.
-      const mahjongBlockers = mahjongLayout.map(({ x, y, level }) => {
-        const blockers = { above: [], left: -1, right: -1 };
-        mahjongLayout.forEach((other, i) => {
-          if (other.y !== y) return;
-          if (other.x === x && other.level > level) blockers.above.push(i);
-          if (other.level !== level) return;
-          if (other.x === x - 1) blockers.left = i;
-          if (other.x === x + 1) blockers.right = i;
-        });
-        return blockers;
-      });
-
-      function free(tiles, index) {
+      function free(tiles, index, layout) {
         if (tiles[index] === null) return false;
-        const { above, left, right } = mahjongBlockers[index];
+        const { above, left, right } = layout.blockers[index];
         return (
           above.every((i) => tiles[i] === null) &&
           (left === -1 ||
@@ -1001,7 +1042,8 @@
         return face < standardFaceCount ? face : mahjongFaces[face].suit;
       }
 
-      function newMahjongTiles() {
+      function newMahjongTiles(layout) {
+        const { positions } = layout;
         const pairs = Array.from({ length: standardFaceCount }, (_, face) => [
           [face, face],
           [face, face],
@@ -1016,17 +1058,17 @@
         // works because each layer contains an even number of tiles.
         const randomizedPairs = shuffle(pairs);
         for (let attempt = 0; ; attempt++) {
-          const topDown = attempt === 12;
-          const tiles = Array(mahjongLayout.length).fill(-1);
+          const topDown = attempt >= 12;
+          const tiles = Array(positions.length).fill(-1);
           const remaining = tiles.slice();
           let placed = 0;
           for (const [first, second] of randomizedPairs) {
-            const open = mahjongLayout.flatMap((tile, i) =>
-              free(remaining, i) ? [i] : [],
+            const open = positions.flatMap((_, i) =>
+              free(remaining, i, layout) ? [i] : [],
             );
-            const highest = topDown ? mahjongLayout[open.at(-1)].level : null;
+            const highest = topDown ? positions[open.at(-1)].level : null;
             const candidates = topDown
-              ? open.filter((i) => mahjongLayout[i].level === highest)
+              ? open.filter((i) => positions[i].level === highest)
               : open;
             if (candidates.length < 2) break;
 
@@ -1041,9 +1083,10 @@
       }
 
       function mahjongPair() {
+        const layout = mahjongLayouts[g.mahjongLayout ?? "pyramid"];
         const open = new Map();
         for (const [i, face] of g.tiles.entries()) {
-          if (!free(g.tiles, i)) continue;
+          if (!free(g.tiles, i, layout)) continue;
 
           const group = matchGroup(face);
           if (open.has(group)) return [open.get(group), i];
@@ -1082,21 +1125,29 @@
       function renderMahjong() {
         const board = document.createElement("div");
         board.className = "mahjong-board";
+        const layoutName = g.mahjongLayout ?? "pyramid";
+        const layout = mahjongLayouts[layoutName];
+        const { positions, topLevel } = layout;
+        const width = layout.width + 0.45;
+        const height = layout.height + 0.45;
+        board.dataset.layout = layoutName;
+        board.style.aspectRatio = width + " / " + height * 1.16;
         g.tiles.forEach((face, i) => {
           if (face === null) return;
-          const { x, y, level } = mahjongLayout[i];
+          const { x, y, level } = positions[i];
           const tile = document.createElement("button");
           tile.className = "tile";
-          tile.disabled = !free(g.tiles, i);
+          tile.disabled = !free(g.tiles, i, layout);
           tile.classList.toggle("blocked", tile.disabled);
           tile.classList.toggle("chosen", sel === i);
           tile.classList.toggle("hinted", hintedTiles.includes(i));
           tile.dataset.tile = i;
           paintMahjongFace(tile, face);
-          tile.style.left = ((x + level * 0.08) * 100) / 10.45 + "%";
-          tile.style.top = ((y + (4 - level) * 0.08) * 100) / 8.45 + "%";
-          tile.style.width = 97 / 10.45 + "%";
-          tile.style.height = 96 / 8.45 + "%";
+          tile.style.left = ((x + level * 0.08) * 100) / width + "%";
+          tile.style.top =
+            ((y + (topLevel - level) * 0.08) * 100) / height + "%";
+          tile.style.width = 97 / width + "%";
+          tile.style.height = 96 / height + "%";
           tile.style.zIndex = 1 + level;
           tile.onclick = () => {
             hintedTiles = [];
@@ -1223,6 +1274,9 @@
       };
       try {
         $("mode").value = localStorage.getItem("afterdark-mode") || "s2";
+        const layout = localStorage.getItem("afterdark-mahjong-layout");
+        if (Object.hasOwn(mahjongLayouts, layout))
+          $("mahjong-layout").value = layout;
       } catch (e) {}
       load();
     </script>
